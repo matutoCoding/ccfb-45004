@@ -51,7 +51,7 @@ export function surveyTrajectory(stations: SurveyStation[], step = 1): SurveySam
       md: b.md,
       e: prev.e + disp[0],
       n: prev.n + disp[1],
-      tvd: prev.tvd + disp[2], // disp[2] 为负（向下）
+      tvd: prev.tvd - disp[2], // 方向向量 z 向下为负，取负号后 TVD 随深度增大
       dir: d2,
       inc: b.inc,
       azi: b.azi,

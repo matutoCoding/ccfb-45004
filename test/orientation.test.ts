@@ -9,6 +9,7 @@ import {
   makeSurveyTool,
 } from '../src/core/orientation';
 import { DEG } from '../src/core/vec';
+import { surveyTrajectory } from '../src/core/trajectory';
 
 const R = 30; // mm 半径
 
@@ -118,5 +119,33 @@ describe('orientation math', () => {
       { md: 100, inc: 5, azi: 10 },
     ]);
     expect(t2.stationAt(50).azi).toBeCloseTo(0, 6);
+  });
+});
+
+describe('trajectory (min curvature)', () => {
+  it('TVD increases with depth and matches inclination', () => {
+    const t = surveyTrajectory(
+      [
+        { md: 0, inc: 0, azi: 0 },
+        { md: 150, inc: 6.2, azi: 62 },
+      ],
+      5,
+    );
+    const end = t[t.length - 1];
+    expect(end.tvd).toBeGreaterThan(0);
+    expect(end.tvd).toBeLessThanOrEqual(150);
+    expect(Math.abs(end.tvd - 150 * Math.cos((3.1 * Math.PI) / 180))).toBeLessThan(0.5);
+    expect(end.displacement).toBeGreaterThan(0);
+  });
+  it('vertical hole has TVD == MD and zero displacement', () => {
+    const t = surveyTrajectory(
+      [
+        { md: 0, inc: 0, azi: 0 },
+        { md: 100, inc: 0, azi: 0 },
+      ],
+      10,
+    );
+    expect(t[t.length - 1].tvd).toBeCloseTo(100, 3);
+    expect(t[t.length - 1].displacement).toBeCloseTo(0, 5);
   });
 });
