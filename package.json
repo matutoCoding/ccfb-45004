@@ -1,0 +1,32 @@
+{
+  "name": "corelog-studio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "岩芯三维展开与编录系统 (CoreLog Studio)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "preview": "vite preview --port 4173",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bench": "tsx scripts/bench.ts",
+    "gen": "tsx scripts/gen-testdata.ts"
+  },
+  "dependencies": {
+    "jspdf": "4.2.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "sharp": "^0.34.4",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7"
+  }
+}
