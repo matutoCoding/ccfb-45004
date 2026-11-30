@@ -16,3 +16,8 @@ node_modules/
 __pycache__/
 .venv/
 venv/
+# CoreLog test artifacts
+.pwprofile/
+scripts/out/
+dist/
+blank.html
