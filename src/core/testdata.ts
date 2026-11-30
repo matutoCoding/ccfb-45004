@@ -89,14 +89,14 @@ export const DEMO_HOLES: TruthHoleSpec[] = [
 
 /** 岩性序列（按比例随机切分深度） */
 const LITHO_POOL: { name: string; color: RGB; lithoColor: string }[] = [
-  { name: '泥岩', color: [121, 106, 84], lithoColor: '#8a7f6d' },
-  { name: '粉砂岩', color: [150, 132, 100], lithoColor: '#a99a7c' },
-  { name: '细砂岩', color: [176, 156, 108], lithoColor: '#c2b184' },
-  { name: '中砂岩', color: [190, 172, 118], lithoColor: '#d3c08d' },
-  { name: '粗砂岩', color: [204, 184, 128], lithoColor: '#e0cd96' },
-  { name: '灰岩', color: [130, 142, 144], lithoColor: '#9fb3b8' },
-  { name: '砂砾岩', color: [168, 140, 96], lithoColor: '#c9a878' },
-  { name: '白云岩', color: [149, 158, 158], lithoColor: '#b9c6c9' },
+  { name: '泥岩', color: [96, 84, 70], lithoColor: '#6f6656' },
+  { name: '粉砂岩', color: [146, 124, 90], lithoColor: '#94805c' },
+  { name: '细砂岩', color: [186, 162, 108], lithoColor: '#b8a06c' },
+  { name: '中砂岩', color: [212, 188, 128], lithoColor: '#d4bc80' },
+  { name: '粗砂岩', color: [226, 206, 154], lithoColor: '#e2ce9a' },
+  { name: '灰岩', color: [126, 146, 150], lithoColor: '#7e9296' },
+  { name: '砂砾岩', color: [176, 138, 86], lithoColor: '#b08a56' },
+  { name: '白云岩', color: [150, 164, 166], lithoColor: '#96a4a6' },
 ];
 
 function mulberry32(seed: number) {
@@ -124,9 +124,9 @@ export function generateTruth(cls: TruthHoleSpec): GeneratedTruth {
   let d = cls.depthFrom;
   let poolIdx = Math.floor(rnd() * LITHO_POOL.length);
   while (d < cls.depthTo - 0.1) {
-    const len = Math.min(cls.depthTo - d, 3 + rnd() * 22);
+    const len = Math.min(cls.depthTo - d, 2 + rnd() * 12);
     const p = LITHO_POOL[poolIdx % LITHO_POOL.length];
-    const shade = 0.94 + rnd() * 0.12;
+    const shade = 0.86 + rnd() * 0.24;
     bands.push({
       top: +d.toFixed(3),
       bottom: +(d + len).toFixed(3),
@@ -153,7 +153,7 @@ export function generateTruth(cls: TruthHoleSpec): GeneratedTruth {
       dip: +dip.toFixed(2),
       dipDir: +dipDir.toFixed(2),
       kind,
-      aperture: +(0.8 + rnd() * 3.2).toFixed(2),
+      aperture: +(1.5 + rnd() * 6.5).toFixed(2),
       roughness: +(0.15 + rnd() * 0.5).toFixed(2),
     });
     fd += 4 + rnd() * 5.5;

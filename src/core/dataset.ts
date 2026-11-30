@@ -161,7 +161,7 @@ export function buildDemoDataset(opts: { photoSpec?: Partial<PhotoSpec>; withPho
         fractures: tr.fractures as FractureTruth[],
         broken: tr.broken as BrokenZoneTruth[],
         frame,
-        seed: cls.seed + b,
+        seed: cls.seed * 7919 + 3,
       });
       const photo = opts.withPhotos === false ? null : renderCoreBoxPhoto(tex, depthFrom * 1000, depthFrom * 1000, photoSpec, { holeName: cls.name, boxNo: b + 1 });
       const cells: CoreCell[] = [];

@@ -115,6 +115,8 @@ export interface FractureRecord {
 
 /** 拼接后的整孔展开图元信息 */
 export interface MosaicInfo {
+  /** 主键（= holeId，保持一孔一份拼接记录） */
+  id: string;
   holeId: string;
   width: number;
   height: number;

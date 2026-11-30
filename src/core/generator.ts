@@ -73,7 +73,11 @@ export interface AxisFrame {
   v: Vec3;
 }
 
-export function mulberry32(seed: number) {
+export function fract(v: number): number {
+  return v - Math.floor(v);
+}
+
+function mulberry32(seed: number) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -163,9 +167,11 @@ export function generateCoreTexture(spec: TextureSpec): CoreTexture {
     for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) a[j * nw + i] = fn(i * 3, j * 3);
     return a;
   };
-  const g1f = precompute((x, y) => grain.fbm(x * 0.09, y * 0.09, 3));
-  const g2f = precompute((x, y) => blotch.get(x * 0.02, y * 0.02));
-  const g3f = precompute((x, y) => fine.get(x * 0.9, y * 0.9));
+  // 关键：噪声按"绝对深度"取样（而非纹理内的行号），保证相邻箱在接缝处连续
+  const absMm = (j: number) => startMm + j * 3 * mmPerPixel;
+  const g1f = precompute((x, j) => grain.fbm(x * 0.09, absMm(j) * 0.09, 3));
+  const g2f = precompute((x, j) => blotch.get(x * 0.02, absMm(j) * 0.02));
+  const g3f = precompute((x, j) => fine.get(x * 0.9, absMm(j) * 0.9));
   const sampleField = (a: Float32Array, x: number, y: number) => {
     const fx = x / 3,
       fy = y / 3;
@@ -205,6 +211,7 @@ export function generateCoreTexture(spec: TextureSpec): CoreTexture {
     // 滑动窗口：由于 sinList 按 lo 排序，lo <= mmAbs 的是"已开始"的前缀；
     // 其中 hi < mmAbs 的已经结束，用另一个游标丢弃。
     while (winStart < sinList.length && sinList[winStart].lo <= mmAbs) winStart++;
+    // 注意：先推进结束游标再取区间；两个游标各自单调，顺序无关
     while (winEnd < winStart && sinList[winEnd].hi < mmAbs) winEnd++;
 
     const band = bandAt(mmAbs);
@@ -216,9 +223,9 @@ export function generateCoreTexture(spec: TextureSpec): CoreTexture {
       const g1 = sampleField(g1f, x, y);
       const g2 = sampleField(g2f, x, y);
       const g3 = sampleField(g3f, x, y);
-      let r = band.color[0] * (0.84 + 0.26 * g1) * (0.9 + 0.2 * g2);
-      let g = band.color[1] * (0.84 + 0.26 * g1) * (0.9 + 0.2 * g2);
-      let b = band.color[2] * (0.84 + 0.26 * g1) * (0.9 + 0.2 * g2);
+      let r = band.color[0] * (0.78 + 0.38 * g1) * (0.86 + 0.28 * g2);
+      let g = band.color[1] * (0.78 + 0.38 * g1) * (0.86 + 0.28 * g2);
+      let b = band.color[2] * (0.78 + 0.38 * g1) * (0.86 + 0.28 * g2);
 
       // 颗粒斑点
       if (g3 > 0.93) {
@@ -250,14 +257,15 @@ export function generateCoreTexture(spec: TextureSpec): CoreTexture {
         const widen = Math.min(6, 1 / Math.max(0.18, Math.cos(Math.atan(tilt))));
         const rough = (g3 - 0.5) * 2 * f.roughness * 1.6;
         const d = mmAbs - traceMm - rough; // 有符号距离（mm）
-        const halfAp = Math.max(0.55, (f.aperture / 2) * widen);
-        // 蚀变晕
-        if (Math.abs(d) < halfAp * 2.6) {
-          const halo = 1 - Math.abs(d) / (halfAp * 2.6);
-          const a = 0.4 * halo;
-          r = r * (1 - a) + 150 * a;
-          g = g * (1 - a) + 128 * a;
-          b = b * (1 - a) + 100 * a;
+        const halfAp = Math.max(1.1, (f.aperture / 2) * widen);
+        // 蚀变晕（宽 3~9 mm，明显区别于母岩，真实岩芯上非常显眼）
+        const haloW = halfAp * 3.4 + 3.5;
+        if (Math.abs(d) < haloW) {
+          const halo = 1 - Math.abs(d) / haloW;
+          const a = 0.55 * halo;
+          r = r * (1 - a) + 196 * a;
+          g = g * (1 - a) + 178 * a;
+          b = b * (1 - a) + 150 * a;
         }
         if (Math.abs(d) < halfAp) {
           const core = 1 - Math.pow(Math.abs(d) / halfAp, 0.6);
@@ -285,7 +293,7 @@ export function generateCoreTexture(spec: TextureSpec): CoreTexture {
         }
       }
 
-      // 破碎段
+      // 破碎段：蔓延的暗色裂隙网络（高频噪声），真实破碎岩芯的标志
       for (const bz of spec.broken) {
         const topMm = bz.top * 1000,
           botMm = bz.bottom * 1000;
@@ -297,17 +305,28 @@ export function generateCoreTexture(spec: TextureSpec): CoreTexture {
         r *= 1 - wgt * (1 - dark) * 0.9;
         g *= 1 - wgt * (1 - dark) * 0.9;
         b *= 1 - wgt * (1 - dark) * 0.9;
-        // 碎块裂纹
-        const cr = g3;
-        if (cr < 0.1 * wgt) {
-          r = r * 0.55 + 30;
-          g = g * 0.55 + 28;
-          b = b * 0.55 + 26;
+        // 碎块裂隙网：明亮的方解石/岩粉充填脉（真实破碎岩芯最显眼的特征），
+        // 用高频哈希噪声生成相互连通的脉网，宽度随破碎程度增加。
+        const hash = fract(Math.sin(x * 12.9898 + y * 78.233 + bz.top * 3.7) * 43758.5453);
+        const n2 = fract(Math.sin(x * 47.13 + y * 21.77 + bz.top) * 1274.1);
+        const net = Math.min(Math.abs(hash * 2 - 1), Math.abs(n2 * 2 - 1) * 0.7);
+        const veinW = 0.16 * wgt + 0.04;
+        if (net < veinW) {
+          const k = 0.85;
+          r = r * (1 - k) + 224 * k;
+          g = g * (1 - k) + 216 * k;
+          b = b * (1 - k) + 196 * k;
+        } else if (net < veinW * 2.4) {
+          // 脉旁蚀变
+          const a = 0.35 * (1 - (net - veinW) / (veinW * 1.4));
+          r = r * (1 - a) + 150 * a;
+          g = g * (1 - a) + 140 * a;
+          b = b * (1 - a) + 118 * a;
         }
         // 缺芯（空洞露出箱底）—— 低频成片；破碎越重、越靠段中心，空缺越多
         const gapField = blotch.get(x * 0.006 + 37, (mmAbs - topMm) * 0.06 + 11);
         const core = 1 - Math.min(1, rel);
-        const gapProb = 0.35 + 0.6 * bz.severity * core;
+        const gapProb = 0.04 + 0.22 * bz.severity * core;
         if (gapField < gapProb) {
           r = 234;
           g = 230;

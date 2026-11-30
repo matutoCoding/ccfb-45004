@@ -94,9 +94,9 @@ export function detectCellGrid(img: Img): GridDetection {
   for (let i = 0; i < sw * sh; i++) f[i] = raw[i];
   const opened = morphRect(morphRect(f, sw, sh, 0, ry0, 'erode'), sw, sh, 0, ry0, 'dilate');
   // 横向闭运算桥接缺芯断口；纵向只做很小的闭合，避免把相邻段粘连
-  // 横向大闭合：跨越照片缩放后的 1~2px 隔缝（例如 2.4px 的分隔缝缩放成 1px），
-  // 同时桥接缺芯断口。真正的托盘分隔（十几像素）不会被跨越。
-  const rx = Math.max(2, Math.round(sw * 0.008));
+  // 横向小闭合：只桥接 1~2 px 的缩放锯齿与细小断口。
+  // 托盘隔板在缩放后通常有 10+ px，必须保留，否则相邻格子会被合并。
+  const rx = Math.max(1, Math.round(sw * 0.0018));
   const ryc = Math.max(1, Math.round(sh * 0.002));
   const closed = morphRect(
     morphRect(morphRect(morphRect(opened, sw, sh, rx, 0, 'dilate'), sw, sh, 0, ryc, 'dilate'), sw, sh, rx, 0, 'erode'),

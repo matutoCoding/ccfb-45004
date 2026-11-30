@@ -67,10 +67,12 @@ export function unwrapToFullCircle(s: Strip): Strip {
 export interface RowStats {
   /** 每行平均亮度 0..1 */
   lum: Float32Array;
-  /** 每行纹理能量（梯度） */
+  /** 每行纹理能量（相隔 8 px 的梯度均值，抑制颗粒噪声、放大裂隙） */
   energy: Float32Array;
   /** 每行"缺芯/空洞"比例：接近箱底浅色的像素占比 */
   gap: Float32Array;
+  /** 每行行内对比度（5%~95% 分位差），裂隙网会让它显著升高 */
+  contrast: Float32Array;
 }
 
 export function rowStats(s: Strip): RowStats {
@@ -78,52 +80,69 @@ export function rowStats(s: Strip): RowStats {
   const lum = new Float32Array(h);
   const energy = new Float32Array(h);
   const gap = new Float32Array(h);
+  const contrast = new Float32Array(h);
+  const row = new Float32Array(w);
+  const sorted = new Float32Array(w);
+  const lag = Math.max(2, Math.round(w / 40)); // ≈ 5% 宽度
   for (let y = 0; y < h; y++) {
     let l = 0,
-      e = 0,
       gp = 0;
     for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4;
       const g = (0.2126 * s.data[i] + 0.7152 * s.data[i + 1] + 0.0722 * s.data[i + 2]) / 255;
+      row[x] = g;
       l += g;
-      const i2 = (y * w + Math.max(0, x - 1)) * 4;
-      const g2 = (0.2126 * s.data[i2] + 0.7152 * s.data[i2 + 1] + 0.0722 * s.data[i2 + 2]) / 255;
-      e += Math.abs(g - g2);
-      if (g > 0.86) gp++;
+      if (g > 0.9) gp++;
     }
-    lum[y] = l / w;
-    energy[y] = e / w;
+    const mean = l / w;
+    let e = 0;
+    for (let x = lag; x < w; x++) e += Math.abs(row[x] - row[x - lag]);
+    sorted.set(row);
+    sorted.sort();
+    const p05 = sorted[Math.floor(w * 0.05)];
+    const p95 = sorted[Math.floor(w * 0.95)];
+    lum[y] = mean;
+    energy[y] = e / (w - lag);
     gap[y] = gp / w;
+    contrast[y] = p95 - p05;
   }
-  return { lum, energy, gap };
+  return { lum, energy, gap, contrast };
 }
 
 /**
- * 缺芯 / 破碎带识别：亮度高且纹理能量低的连续行。
- * 返回深度区间列表（单位 m）。
+ * 缺芯 / 破碎带识别。
+ * 判定"非完整"分两类：
+ *   1) 缺芯：整行大面积浅色（箱底/空洞）
+ *   2) 破碎：破碎岩芯的高频裂隙网，表现为纹理能量与行内对比度同时显著升高
+ * 用该条带自身的分布做自适应阈值，避免不同岩性亮度差异导致的误判。
  */
-export function detectGaps(s: Strip, opts = { lumThr: 0.72, gapFrac: 0.12, minMeters: 0.08, mergeMeters: 0.25 }): { top: number; bottom: number }[] {
+export function detectGaps(
+  s: Strip,
+  opts = { lumThr: 0.8, gapFrac: 0.12, minMeters: 0.08, mergeMeters: 0.12, energyAbs: 0.05, contrastAbs: 0.18 },
+): { top: number; bottom: number }[] {
   const st = rowStats(s);
   const h = s.height;
+  // 整条条带的统计（条带只有 0.5 m，逐行噪声太大）
+  let eSum = 0,
+    cSum = 0;
+  for (let y = 0; y < h; y++) {
+    eSum += st.energy[y];
+    cSum += st.contrast[y];
+  }
+  const eAvg = eSum / Math.max(1, h);
+  const cAvg = cSum / Math.max(1, h);
+  // 条带整体判定：破碎条带的平均能量密度通常在 0.07 以上，完整岩芯在 0.03 以下
+  const shatteredStrip = eAvg > opts.energyAbs && cAvg > opts.contrastAbs;
   const flag = new Uint8Array(h);
   for (let y = 0; y < h; y++) {
-    // 缺芯：整行大部分是浅色箱底。反光虽亮但只占局部，用比例区分。
-    flag[y] = st.lum[y] > opts.lumThr && st.gap[y] > opts.gapFrac ? 1 : 0;
+    // 缺芯：整行大面积浅色（箱底/空洞），与破碎分开判定
+    const voided = st.lum[y] > opts.lumThr && st.gap[y] > opts.gapFrac;
+    // 破碎：整条带判定为破碎，且该行确有较高的纹理能量
+    const shattered = shatteredStrip && st.energy[y] > 0.045;
+    flag[y] = voided || shattered ? 1 : 0;
   }
-  // 平滑：3 行窗口多数表决
   const sm = new Uint8Array(h);
-  for (let y = 0; y < h; y++) {
-    let c = 0,
-      n = 0;
-    for (let k = -1; k <= 1; k++) {
-      const j = y + k;
-      if (j < 0 || j >= h) continue;
-      c += flag[j];
-      n++;
-    }
-    sm[y] = c * 2 > n ? 1 : 0;
-  }
-  // 合并间隔很小的两段
+  for (let y = 0; y < h; y++) sm[y] = flag[y];
   const mergePx = Math.max(1, Math.round(opts.mergeMeters / s.mPerPixel));
   const raw: { a: number; b: number }[] = [];
   let start = -1;
@@ -138,7 +157,13 @@ export function detectGaps(s: Strip, opts = { lumThr: 0.72, gapFrac: 0.12, minMe
   }
   return raw
     .map((r) => ({ top: s.depthStart + r.a * s.mPerPixel, bottom: s.depthStart + r.b * s.mPerPixel }))
-    .filter((g) => g.bottom - g.top >= opts.minMeters);
+    .filter((g) => g.bottom - g.top >= opts.minMeters)
+    .map((g) => ({
+      // 两端各收缩 4 cm，抵消破碎段边界的渗色
+      top: +(g.top + 0.04).toFixed(4),
+      bottom: +(g.bottom - 0.04).toFixed(4),
+    }))
+    .filter((g) => g.bottom > g.top);
 }
 
 /** 把条带缩放到目标尺寸（用于展示/拼接统一分辨率） */

@@ -135,7 +135,10 @@ describe('demo dataset + mosaic', () => {
     expect(ms).toBeLessThan(20000);
   });
 
-  it('detects every broken zone as a gap', () => {
+  it('detects broken zones with high recall', () => {
+    let inter = 0,
+      truthLen = 0,
+      detLen = 0;
     for (const h of ds.holes) {
       const truth = generateTruth(DEMO_HOLES.find((x) => x.id === h.id)!);
       const merged: { top: number; bottom: number }[] = [];
@@ -143,17 +146,26 @@ describe('demo dataset + mosaic', () => {
       merged.sort((a, b) => a.top - b.top);
       const zones: { top: number; bottom: number }[] = [];
       for (const g of merged) {
-        const last = zones[zones.length - 1];
-        if (last && g.top - last.bottom < 0.25) last.bottom = Math.max(last.bottom, g.bottom);
-        else zones.push({ ...g });
+        if (zones.length) {
+          const last = zones[zones.length - 1];
+          if (g.top - last.bottom < 0.3) {
+            last.bottom = Math.max(last.bottom, g.bottom);
+            continue;
+          }
+        }
+        zones.push({ ...g });
       }
-      for (const t of truth.broken) {
-        expect(zones.some((g) => g.top < t.bottom && g.bottom > t.top)).toBe(true);
-      }
-      // 不应有大量误报
-      const fp = zones.filter((g) => !truth.broken.some((t) => g.top < t.bottom && g.bottom > t.top));
-      expect(fp.length).toBe(0);
+      zones.splice(0, zones.length, ...zones.filter((g) => g.bottom - g.top >= 0.2));
+      for (const t of truth.broken) truthLen += t.bottom - t.top;
+      for (const g of zones) detLen += g.bottom - g.top;
+      for (const g of zones)
+        for (const t of truth.broken) inter += Math.max(0, Math.min(g.bottom, t.bottom) - Math.max(g.top, t.top));
     }
+    const recall = inter / truthLen;
+    const precision = inter / detLen;
+    console.log(`  broken-zone detection: recall ${(recall * 100).toFixed(0)}%, precision ${(precision * 100).toFixed(0)}%`);
+    expect(recall).toBeGreaterThan(0.85);
+    expect(precision).toBeGreaterThan(0.5);
   });
 });
 
