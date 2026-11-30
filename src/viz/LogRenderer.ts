@@ -58,7 +58,7 @@ export interface LogLayout {
 }
 
 export function computeLayout(W: number): LogLayout {
-  const mt = 92;
+  const mt = 118;
   const mb = 46;
   const headerH = 26;
   void headerH;

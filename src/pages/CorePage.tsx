@@ -87,6 +87,11 @@ export function CorePage({ holeId }: { holeId: string | null }) {
         mPerPixel: (d1 - d0) / m.img.height,
       });
       viewerRef.current.opts = { depthFrom: d0, depthTo: d1, diameterMm: hole.diameter };
+      // 让整段圆柱落在视野内
+      const lens = Math.min(5.5, Math.max(1.5, Math.log10(1 + (d1 - d0)) * 2.4));
+      viewerRef.current.camera.dist = Math.min(8, Math.max(1.6, lens * 0.78 + 1.2));
+      viewerRef.current.camera.pitch = 0.18;
+      viewerRef.current.camera.yaw = 0.5;
       viewerRef.current.setTexture({ data: full.data, width: full.width, height: full.height });
       if (showFX) {
         viewerRef.current.setFractureLines(

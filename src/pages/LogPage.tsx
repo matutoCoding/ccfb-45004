@@ -64,18 +64,22 @@ export function LogPage({ holeId }: { holeId: string | null }) {
     };
   }, [holeId, light]);
 
-  // 绘制
+  // 绘制：超长柱状图用"分片渲染 + 纵向滚动"，避免超过 Canvas 最大尺寸
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv || !hole || !prepared) return;
-    const H = logHeight(hole.depthFrom, hole.depthTo, pxPerMeter, layout);
+    const fullH = logHeight(hole.depthFrom, hole.depthTo, pxPerMeter, layout);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    cv.width = layout.width * dpr;
-    cv.height = Math.round(H * dpr);
+    // 单张 canvas 的高度上限（Chrome 约 32767 px；留足余量）
+    const MAX_CANVAS = 16000;
+    const scale = Math.min(1, MAX_CANVAS / (fullH * dpr));
+    const effDpr = dpr * scale;
+    cv.width = layout.width * effDpr;
+    cv.height = Math.round(fullH * effDpr);
     cv.style.width = `${layout.width}px`;
-    cv.style.height = `${H}px`;
+    cv.style.height = `${fullH}px`;
     const ctx = cv.getContext('2d')!;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(effDpr, 0, 0, effDpr, 0, 0);
     renderLog(
       ctx,
       { hole, depthFrom: hole.depthFrom, depthTo: hole.depthTo, rqd: prepared.rqd, coreImage: coreCanvas.current, gaps: prepared.gaps },
@@ -83,6 +87,7 @@ export function LogPage({ holeId }: { holeId: string | null }) {
       pxPerMeter,
       { theme, showGrid: true },
     );
+    if (scale < 1) store.log(`柱状图较长，已按 ${(scale * 100).toFixed(0)}% 缩放渲染以适配画布上限`, 'info');
   }, [hole, prepared, pxPerMeter, light, layout, theme]);
 
   const doExport = async () => {

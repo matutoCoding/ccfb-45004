@@ -46,7 +46,7 @@ await sleep(500);
 // 选择第二个深度段（select 在页面头部工具栏）
 const depthSel = page.locator('.page-head select');
 const vals = await depthSel.locator('option').evaluateAll((els) => els.map((e) => e.value));
-await depthSel.selectOption(vals[2] ?? vals[1] ?? vals[0]);
+await depthSel.selectOption(vals[5] ?? vals[3] ?? vals[1]);
 await sleep(2000);
 await page.click('.page-head button.btn.primary');
 await sleep(3000);

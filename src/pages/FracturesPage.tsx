@@ -19,6 +19,10 @@ interface Pt {
   depth: number; // m
 }
 
+/** 展开图纵向分辨率：2 px/mm，足以细分到 0.5 mm 的取点精度 */
+const PICK_ZOOM = 1.0;
+const viewHDefault = 820;
+
 /** 裂隙编录：在展开图上点选正弦迹线 → 自动拟合 → 真产状 */
 export function FracturesPage({ holeId }: { holeId: string | null }) {
   const st = useFullState();
@@ -30,7 +34,7 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
   const [points, setPoints] = useState<Pt[]>([]);
   const [kind, setKind] = useState<FractureKind>('open');
   const [aperture, setAperture] = useState(1.5);
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [viewDepth, setViewDepth] = useState(0);
   const [editing, setEditing] = useState<FractureRecord | null>(null);
   const [pickMode, setPickMode] = useState<'pick' | 'pan'>('pick');
@@ -38,11 +42,12 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgCache = useRef<HTMLCanvasElement | null>(null);
   const dragRef = useRef<{ x: number; y: number; panX: number } | null>(null);
+  const pointDragRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!hole) return;
     setD0(hole.depthFrom);
-    setD1(Math.min(hole.depthTo, hole.depthFrom + 12));
+    setD1(Math.min(hole.depthTo, hole.depthFrom + 3));
     setViewDepth(hole.depthFrom);
     setPoints([]);
     setImg(null);
@@ -52,15 +57,26 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
     if (!hole) return;
     setLoading(true);
     const strips = await store.getStrips(hole.id);
+    // 分辨率按"整段恰好铺满视口、每条屏幕像素约对应 1.5 个图像像素"选取：
+    // 这样鼠标取点能落在 ~0.4 mm 的深度格点内，倾角误差远小于 2°。
+    const viewH = canvasRef.current?.parentElement?.clientHeight ?? viewHDefault;
+    // 取点精度要求：屏幕纵向 ≥200 px/m，否则倾角误差会超过 2°。
+    // 3 m 窗口 + 1000 px/m 图像 + 整段适配 → 约 260 屏幕 px/m。
+    const pxPerMeter = Math.max(1000, Math.min(4000, Math.round((viewH * 1.2) / Math.max(0.5, b - a))));
     const m = buildMosaic(strips, {
       ...DEFAULT_MOSAIC_OPTIONS,
       depthFrom: a,
       depthTo: b,
-      pxPerMeter: 600,
+      pxPerMeter,
       width: 512,
       fillGaps: false,
     });
     setImg({ w: m.img.width, h: m.img.height, data: m.img.data, d0: a, d1: b });
+    // 自动适配：让所选深度段在纵向完整可见。
+    // 绘制时纵向比例 = (img.h/(d1-d0)) * zoom，故 zoom 取 viewH/img.h 即使整段填满。
+    setZoom('fit');
+    setViewDepth(a);
+    setPanX(0);
     setLoading(false);
   };
 
@@ -113,8 +129,10 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
       imgCache.current = c;
     }
     const gutter = 56;
-    const drawW = (W - gutter - 8) * zoom;
-    const pxPerM = (img.h / (img.d1 - img.d0)) * zoom;
+    // 横向始终铺满可用宽度（岩芯展开图的 θ 轴不缩放）；zoom 只控制纵向放大。
+    const drawW = W - gutter - 8;
+    const z = zoom === 'fit' ? H / Math.max(1, img.h) : zoom;
+    const pxPerM = (img.h / (img.d1 - img.d0)) * z;
     const totalH = (img.d1 - img.d0) * pxPerM;
     const offY = -((viewDepth - img.d0) * pxPerM);
     const x0 = gutter + panX;
@@ -221,13 +239,38 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
     const gutter = 56;
     const px = clientX - r.left - gutter - panX;
     const py = clientY - r.top;
-    const drawW = (W - gutter - 8) * zoom;
-    const pxPerM = (img.h / (img.d1 - img.d0)) * zoom;
+    const drawW = W - gutter - 8;
+    const z = zoom === 'fit' ? H / Math.max(1, img.h) : zoom;
+    const pxPerM = (img.h / (img.d1 - img.d0)) * z;
     if (px < 0 || px > drawW) return null;
     const theta = (px / drawW) * 180;
     const depth = img.d0 + (py + (viewDepth - img.d0) * pxPerM) / pxPerM;
     if (theta < 0 || theta > 180) return null;
     return { theta, depth };
+  };
+
+  const nearestPointIndex = (clientX: number, clientY: number): number => {
+    const cv = canvasRef.current;
+    if (!cv || !img) return -1;
+    const r = cv.getBoundingClientRect();
+    const gutter = 56;
+    const drawW = r.width - gutter - 8;
+    const z = zoom === 'fit' ? r.height / Math.max(1, img.h) : (zoom as number);
+    const pxPerM = (img.h / (img.d1 - img.d0)) * z;
+    const offY = -((viewDepth - img.d0) * pxPerM);
+    const x0 = gutter + panX;
+    let best = -1;
+    let bestD = 12; // 命中半径（像素）
+    points.forEach((p, i) => {
+      const px = r.left + x0 + (p.theta / 180) * drawW;
+      const py = r.top + offY + (p.depth - img.d0) * pxPerM;
+      const d = Math.hypot(clientX - px, clientY - py);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
   };
 
   const save = async () => {
@@ -276,6 +319,8 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
     setViewDepth(Math.max(img ? img.d0 : f.depth - 1, f.depth - 2));
   };
 
+  const screenPxPerM = img ? (((canvasRef.current?.parentElement?.clientHeight ?? 800) / Math.max(1, img.h)) * (img.h / (img.d1 - img.d0))) : 0;
+
   const errOf = (f: FractureRecord) => (f.truth ? Math.abs(f.dip - f.truth.dip) : null);
   const recs = hole?.fractures ?? [];
   const withTruth = recs.filter((f) => f.truth);
@@ -284,7 +329,7 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
 
   return (
     <div className="page">
-      <div className="page-head">
+      <div className="page-head" data-img-h={img?.h ?? 0} data-d0={img?.d0 ?? 0} data-d1={img?.d1 ?? 0}>
         <IconFracture size={18} />
         <h1>裂隙编录</h1>
         <span className="sub">
@@ -320,10 +365,10 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
             </button>
           </div>
           <div className="row" style={{ gap: 4 }}>
-            <button className="btn ghost icon" onClick={() => setZoom((z) => Math.min(4, z * 1.2))}>
+            <button className="btn ghost icon" onClick={() => setZoom((z) => Math.min(4, (z === 'fit' ? 0.9 : z) * 1.2))}>
               <IconZoomIn size={15} />
             </button>
-            <button className="btn ghost icon" onClick={() => setZoom((z) => Math.max(0.5, z / 1.2))}>
+            <button className="btn ghost icon" onClick={() => setZoom((z) => Math.max(0.05, (z === 'fit' ? 0.9 : z) / 1.2))}>
               <IconZoomOut size={15} />
             </button>
           </div>
@@ -336,19 +381,34 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
             if (!e.ctrlKey && !e.metaKey) return;
             e.preventDefault();
             const d = toData(e.clientX, e.clientY);
-            setZoom((z) => Math.max(0.5, Math.min(4, z * (e.deltaY < 0 ? 1.1 : 0.9))));
+            setZoom((z) => Math.max(0.05, Math.min(4, (z === 'fit' ? 0.9 : z) * (e.deltaY < 0 ? 1.1 : 0.9))));
             if (d) setViewDepth(Math.max(img?.d0 ?? 0, d.depth - 1));
           }}
           onPointerDown={(e) => {
+            // 优先：若点到已有的点附近，则进入"拖拽精调"模式
+            const hit = nearestPointIndex(e.clientX, e.clientY);
+            if (hit >= 0) {
+              pointDragRef.current = hit;
+              (e.target as HTMLElement).setPointerCapture(e.pointerId);
+              return;
+            }
             if (e.button === 1 || e.shiftKey || pickMode === 'pan') {
               dragRef.current = { x: e.clientX, y: e.clientY, panX };
               (e.target as HTMLElement).setPointerCapture(e.pointerId);
             }
           }}
           onPointerMove={(e) => {
+            if (pointDragRef.current !== null) {
+              const p = toData(e.clientX, e.clientY);
+              if (p) setPoints((prev) => prev.map((q, i) => (i === pointDragRef.current ? p : q)));
+              return;
+            }
             if (dragRef.current) setPanX(dragRef.current.panX + (e.clientX - dragRef.current.x));
           }}
-          onPointerUp={() => (dragRef.current = null)}
+          onPointerUp={() => {
+            dragRef.current = null;
+            pointDragRef.current = null;
+          }}
           onClick={(e) => {
             if (pickMode !== 'pick' || dragRef.current) return;
             const p = toData(e.clientX, e.clientY);
@@ -370,7 +430,7 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
           )}
           <div style={{ position: 'absolute', left: 64, bottom: 12 }} className="row">
             <span className="pill mono">θ 0°–180°（可见半圈）</span>
-            <span className="pill">点击取点 · Shift 拖动平移</span>
+            <span className="pill">点击取点 · 拖动圆点可精调 · Shift 平移</span>
             <button className={`btn sm ${pickMode === 'pick' ? 'primary' : ''}`} onClick={() => setPickMode('pick')}>
               <IconCrosshair size={12} /> 取点
             </button>
@@ -413,6 +473,12 @@ export function FracturesPage({ holeId }: { holeId: string | null }) {
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <span className="tiny muted">中心深度</span>
               <span className="mono tiny">{fit ? `${(fit.c0 / 1000).toFixed(2)} m` : '—'}</span>
+            </div>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <span className="tiny muted">屏幕分辨率</span>
+              <span className="mono tiny" style={{ color: screenPxPerM >= 200 ? 'var(--ok)' : 'var(--accent)' }}>
+                {screenPxPerM.toFixed(0)} px/m {screenPxPerM >= 200 ? '· 精度足够' : '· 建议缩小窗口或放大'}
+              </span>
             </div>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <span className="tiny muted">换算井斜 / 方位</span>
